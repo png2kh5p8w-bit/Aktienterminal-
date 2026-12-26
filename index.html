@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aktienanalyse-Terminal</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{color-scheme:dark;--g:#10b981;--r:#ef4444;--b:#3b82f6;--y:#f59e0b;--l:#1f2937;--m:#94a3b8}
+*{box-sizing:border-box}body{margin:0;padding:12px;background:#0b0f19;color:#e5e7eb;font:14px system-ui,sans-serif}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));margin-bottom:12px}
+.card{background:#111827;border:1px solid var(--l);border-radius:8px;padding:12px;min-width:0}
+h1{font-size:18px;margin:0 8px 0 0;color:var(--g)}h2{font-size:15px;margin:0 0 10px}
+input,select,textarea,button{background:#0b0f19;color:inherit;border:1px solid #374151;border-radius:6px;padding:7px 9px;font:inherit}
+button{cursor:pointer}button:hover,:focus-visible{border-color:var(--g)}.p{background:var(--g);color:#04130d;font-weight:600}.on{border-color:var(--g);color:var(--g)}
+label{display:flex;flex-direction:column;gap:3px;color:var(--m);font-size:12px;min-width:0}input[type=range]{padding:0;accent-color:var(--g)}
+.f{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+#kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}#kpi b{display:block;font-size:21px}
+.ch{position:relative;height:270px}.tab{display:none}.tab.act{display:block}#status{color:var(--y);min-height:20px;margin-top:6px}
+.good{color:var(--g)}.bad{color:var(--r)}.mid{color:var(--y)}small{color:var(--m)}a{color:var(--b)}
+.bar{position:relative;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--r),var(--y),var(--g))}.bar i{position:absolute;top:-4px;width:4px;height:18px;background:#fff}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid var(--l);padding:6px;text-align:left;white-space:nowrap}.sc{overflow-x:auto}
+@media print{body{background:#fff;color:#000}.card{background:#fff;break-inside:avoid;border-color:#bbb}.tab{display:block}header,nav,button,#status{display:none!important}input,select,textarea{color:#000;background:#fff}.good,.bad,.mid{color:#000}}
+</style></head><body>
+<header><div class="row"><h1>Aktien-Terminal</h1>
+<input id="ticker" placeholder="Ticker, z. B. AAPL" size="14"><button class="p" id="live">Live-Daten laden</button><button id="demo">Demo-Daten (Microsoft)</button>
+<select id="ccy" aria-label="Währung"><option value="o">Originalwährung</option><option value="e">EUR</option></select>
+<button onclick="settings.hidden=!settings.hidden">Einstellungen</button></div>
+<div id="settings" class="card f" hidden style="margin-top:8px">
+<label>Finnhub-Key<input type="password" id="k_fh"></label><label>Alpha-Vantage-Key<input type="password" id="k_av"></label>
+<label>Twelve-Data-Key<input type="password" id="k_td"></label><label>FMP-Key<input type="password" id="k_fmp"></label>
+<label>KI-Anbieter<select id="k_prov"><option value="gemini">Gemini</option><option value="openai">OpenAI</option></select></label>
+<label>KI-Key<input type="password" id="k_ai"></label><label>KI-Modell (leer = Standard)<input id="k_model" placeholder="gemini-3.5-flash-lite / gpt-4o-mini"></label>
+<button id="savekeys">Keys speichern</button></div></header>
+<div id="status" role="status"></div>
+<b id="title"></b>
+<div id="kpi"></div>
+<nav class="row" style="margin-bottom:12px"></nav>
+
+<section class="tab act"><div class="grid"><div class="card"><h2>5-Säulen-Score</h2><div class="ch"><canvas id="radar"></canvas></div></div>
+<div class="card"><h2>Kursziele</h2><div class="ch"><canvas id="targets"></canvas></div></div></div>
+<div class="card" id="thesis"></div></section>
+
+<section class="tab"><div class="card"><h2>Kennzahlen (manuell überschreibbar)</h2><div class="f" id="metrics"></div></div><br>
+<div class="grid"><div class="card"><h2>DCF-Rechner</h2><div id="sliders"></div><p id="dcfout"></p><p id="rev"></p><div class="sc" id="sens"></div></div><div class="card"><h2>Cashflows 10 Jahre</h2><div class="ch"><canvas id="cf"></canvas></div></div></div>
+<div class="grid"><div class="card"><h2>Dividenden-Check</h2><div id="divout"></div></div><div class="card"><h2>Yield on Cost</h2><div class="ch"><canvas id="yoc"></canvas></div></div></div></section>
+
+<section class="tab"><div class="card"><h2>Kurs, SMA 50 und SMA 200 (12 Monate)</h2><div class="ch"><canvas id="px"></canvas></div><div id="tech"></div></div><br>
+<div class="grid"><div class="card"><h2>Bilanzdaten (Mrd., Aktien in Mrd. Stück)</h2><div class="f" id="bal"></div></div>
+<div class="card"><h2>Stresstest</h2><div id="stress"></div><h2>Burggraben</h2><div id="moat"></div></div></div></section>
+
+<section class="tab"><div class="grid"><div class="card"><h2>Nachrichten</h2><div id="news"></div></div>
+<div class="card"><h2>Weitere Daten</h2><div id="extra"></div></div>
+<div class="card"><h2>Analyse</h2><textarea id="report" rows="7" style="width:100%" placeholder="Eigenen Quartalsbericht-Text einfügen"></textarea>
+<div class="row"><button class="p" id="ai">Mit KI analysieren</button><button id="copy">Prompt für ChatGPT/Claude kopieren</button></div><div id="aiout"></div></div></div></section>
+
+<section class="tab"><div class="grid"><div class="card"><h2>Positionsgröße</h2><div class="f"><label>Depotwert (EUR)<input type="number" id="depot" value="50000"></label><label>Positionsgröße (%)<input type="number" id="pos" value="5"></label><label>Stop-Loss (%)<input type="number" id="stop" value="15"></label></div><p id="posout"></p></div>
+<div class="card"><h2>Sparplan und DRIP</h2><div class="f"><label>Sparrate (EUR/Monat)<input type="number" id="rate" value="250"></label><label>Laufzeit (Jahre)<input type="number" id="years" value="20"></label><label>Kursrendite (% p. a.)<input type="number" id="ret" value="7"></label><label>Reinvestierte Dividende (%)<input type="number" id="drip" value="1"></label></div><p id="spout"></p><div class="ch"><canvas id="sp"></canvas></div></div></div>
+<div class="card"><h2>Watchlist</h2><div class="row"><button class="p" id="add">Aktuelle Aktie speichern</button><select id="sort"><option value="sym">Name</option><option value="score">Score</option><option value="mos">Sicherheitsmarge</option></select>
+<button id="exp">JSON exportieren</button><label>JSON importieren<input type="file" id="imp" accept=".json"></label><button id="print">Analyse als PDF / Bericht drucken</button></div><div class="sc" id="watch"></div><div class="sc" id="cmp"></div></div></section>
+
+<script>
+const $=id=>document.getElementById(id);
+if(window.Chart){Chart.defaults.color='#94a3b8';Chart.defaults.borderColor='#1f2937'}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const num=v=>v===''||v==null||!isFinite(+v)?null:+v;
+const f=(v,d=2,s='')=>v==null||!isFinite(v)?'–':v.toLocaleString('de-DE',{maximumFractionDigits:d})+s;
+const clamp=v=>Math.max(0,Math.min(100,v));
+const avg=a=>{a=a.filter(x=>x!=null&&isFinite(x));return a.length?a.reduce((x,y)=>x+y,0)/a.length:null};
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){msg('Speichern im Browser nicht möglich.')}}};
+const msg=t=>$('status').textContent=t;
+const RATES={EUR:1,USD:.92,GBP:1.17,CHF:1.06,JPY:.0061,CAD:.67,HKD:.118,DKK:.134,SEK:.088};
+let fxRate=null,S,charts={},tab=0,sel=new Set(),token=0;
+const empty=sym=>({sym,name:sym,cur:'USD',price:null,pe:null,ps:null,roe:null,de:null,hi:null,lo:null,dy:null,dps:null,dg:null,pay:null,rg:null,fcf:null,target:null,rec:null,news:[],hist:[],dates:[],sim:false,bal:{},moat:[]});
+const toEur=()=>fxRate??RATES[S.cur]??null;
+const eurMode=()=>$('ccy').value==='e'&&toEur()!=null;
+const conv=v=>v==null?null:v*(eurMode()?toEur():1);
+const unit=()=>eurMode()?'EUR':S.cur;
+const money=v=>v==null?'–':f(conv(v))+' '+unit();
+
+const METRICS=[['price','Kurs'],['pe','KGV'],['ps','KUV'],['roe','ROE %'],['de','Debt/Equity'],['hi','52W-Hoch'],['lo','52W-Tief'],['dy','Div.-Rendite %'],['dps','Dividende/Aktie'],['dg','Div.-Wachstum 5J %'],['pay','Payout %'],['rg','Umsatzwachstum %'],['fcf','FCF/Aktie'],['target','Analystenziel']];
+const SL=[['fcf0','FCF pro Aktie',0,60,.1,5],['g1','Wachstum Jahre 1–5 %',-10,30,.5,10],['g2','Wachstum Jahre 6–10 %',-5,20,.5,6],['tg','Terminal Growth %',0,4,.1,2.5],['wacc','WACC %',5,15,.1,9]];
+const BAL=[['ni','Gewinn'],['ni0','Gewinn Vj.'],['cfo','Op. Cashflow'],['ta','Bilanzsumme'],['ta0','Bilanzsumme Vj.'],['ltd','Langfr. Schulden'],['ltd0','Langfr. Schulden Vj.'],['ca','Umlaufverm.'],['ca0','Umlaufverm. Vj.'],['cl','Kurzfr. Verb.'],['cl0','Kurzfr. Verb. Vj.'],['sh','Aktien'],['sh0','Aktien Vj.'],['gp','Rohertrag'],['gp0','Rohertrag Vj.'],['rev','Umsatz'],['rev0','Umsatz Vj.'],['re','Gewinnrücklagen'],['ebit','EBIT'],['tl','Verbindlichkeiten'],['mcap','Marktkap.']];
+const MOAT=['Netzwerkeffekte','Hohe Wechselkosten','Starke Marke oder Patente','Kostenvorteile','Skaleneffekte'];
+$('metrics').innerHTML=METRICS.map(([k,l])=>`<label>${l}<input type="number" step="any" data-m="${k}"></label>`).join('');
+$('sliders').innerHTML=SL.map(([k,l,a,b,s,v])=>`<label><span>${l}: <b id="v_${k}"></b></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}" value="${v}"></label>`).join('');
+$('bal').innerHTML=BAL.map(([k,l])=>`<label>${l}<input type="number" step="any" data-b="${k}"></label>`).join('');
+$('moat').innerHTML=MOAT.map((m,i)=>`<label class="row"><input type="checkbox" data-c="${i}">${m}</label>`).join('');
+const nav=document.querySelector('nav'),tabs=[...document.querySelectorAll('.tab')];
+['Übersicht & Fazit','DCF & Bewertung','Charttechnik & Bilanz','KI-News & Analyse','Depot, Sparplan & Watchlist'].forEach((n,i)=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{tab=i;tabs.forEach((t,j)=>t.classList.toggle('act',i===j));render()};nav.append(b)});
+
+function dcf(d1=0,dw=0,dt=0){const v=k=>+$(k).value,w=(v('wacc')+dw)/100,t=(v('tg')+dt)/100;let c=v('fcf0'),pv=0,flows=[];if(!(c>0)||w<=t)return{val:null,flows};
+for(let y=1;y<=10;y++){c*=1+(v(y<6?'g1':'g2')+d1)/100;flows.push(c);pv+=c/(1+w)**y}
+const tv=c*(1+t)/(w-t)/(1+w)**10;return{val:pv+tv,flows,share:tv/(pv+tv)*100}}
+const sma=(a,n)=>a.map((_,i)=>i<n-1?null:avg(a.slice(i-n+1,i+1)));
+function rsi(a,n=14){if(a.length<=n)return null;let g=0,l=0;for(let i=1;i<a.length;i++){const d=a[i]-a[i-1],u=Math.max(d,0),x=Math.max(-d,0);if(i<=n){g+=u/n;l+=x/n}else{g=(g*(n-1)+u)/n;l=(l*(n-1)+x)/n}}return l?100-100/(1+g/l):g?100:50}
+function piotroski(b){const has=k=>k.every(x=>b[x]!=null);const T=[
+['ROA positiv',['ni','ta'],()=>b.ni/b.ta>0],['Cashflow positiv',['cfo'],()=>b.cfo>0],['ROA gestiegen',['ni','ta','ni0','ta0'],()=>b.ni/b.ta>b.ni0/b.ta0],['Cashflow > Gewinn',['cfo','ni'],()=>b.cfo>b.ni],
+['Verschuldung gesunken',['ltd','ta','ltd0','ta0'],()=>b.ltd/b.ta<b.ltd0/b.ta0],['Liquidität gestiegen',['ca','cl','ca0','cl0'],()=>b.ca/b.cl>b.ca0/b.cl0],['Keine Verwässerung',['sh','sh0'],()=>b.sh<=b.sh0],
+['Bruttomarge gestiegen',['gp','rev','gp0','rev0'],()=>b.gp/b.rev>b.gp0/b.rev0],['Kapitalumschlag gestiegen',['rev','ta','rev0','ta0'],()=>b.rev/b.ta>b.rev0/b.ta0]];
+const res=T.map(([n,k,fn])=>[n,has(k)?fn():null]);return{res,score:res.every(r=>r[1]!=null)?res.filter(r=>r[1]).length:null}}
+function altman(b){if(['ca','cl','ta','re','ebit','mcap','tl','rev'].some(k=>b[k]==null)||!b.ta||!b.tl)return null;return 1.2*(b.ca-b.cl)/b.ta+1.4*b.re/b.ta+3.3*b.ebit/b.ta+.6*b.mcap/b.tl+b.rev/b.ta}
+function analyse(){const base=dcf(),p=S.price,v=base.val,mos=v&&p?(v-p)/v*100:null,n=(x,fn)=>x==null?null:clamp(fn(x));
+const h=S.hist,last=h.at(-1),s50=sma(h,50).at(-1),s200=sma(h,200).at(-1),r=rsi(h),P=piotroski(S.bal),Z=altman(S.bal),rc=S.rec;
+const cons=rc?(()=>{const t=rc.strongBuy+rc.buy+rc.hold+rc.sell+rc.strongSell;return t?(rc.strongBuy*100+rc.buy*75+rc.hold*50+rc.sell*25)/t:null})():null;
+const pillars=[avg([n(mos,x=>50+x*1.5),n(S.pe>0?S.pe:null,x=>110-x*2),n(S.ps,x=>100-x*6)]),n(S.rg,x=>30+x*4),
+avg([n(S.roe,x=>x*3),n(S.dy,x=>30+x*20)]),avg([n(S.de,x=>100-x*35),n(P.score,x=>x/9*100),n(Z,x=>x*25)]),
+avg([!S.sim&&s50&&last?(last>s50?70:35):null,!S.sim&&s200&&last?(last>s200?75:30):null,n(S.sim?null:r,x=>100-Math.abs(x-55)*2),cons])];
+const score=avg(pillars);
+const rating=pillars.filter(x=>x!=null).length<3?'Zu wenig Daten':score>=75&&mos!=null&&mos>10?'Stark kaufen':score>=60&&(mos==null||mos>-10)?'Kaufen':score>=45?'Halten':score>=30?'Reduzieren':'Meiden';
+return{base,v,mos,pillars,score,rating,s50,s200,r,P,Z,bear:dcf(-4,1).val,bull:dcf(4,-1).val}}
+
+function draw(id,type,labels,data,opt={}){try{if(charts[id])charts[id].destroy();charts[id]=new Chart($(id),{type,data:{labels,datasets:data},options:{responsive:true,maintainAspectRatio:false,animation:false,elements:{point:{radius:0}},...opt}})}catch(e){msg('Diagramm nicht verfügbar (Chart.js nicht geladen?).')}}
+const ds=(label,data,c,x={})=>({label,data,borderColor:c,backgroundColor:c,borderWidth:2,...x});
+const cls=(v,a,b)=>v==null?'':v>=a?'good':v>=b?'mid':'bad';
+
+function render(all){const A=analyse(),show=i=>all||tab===i;
+[...nav.children].forEach((b,i)=>b.classList.toggle('on',i===tab));
+SL.forEach(([k])=>$('v_'+k).textContent=f(+$(k).value,1));
+$('title').textContent=S.sym?`${S.name} (${S.sym}) · Anzeige in ${unit()}`:'';
+$('kpi').innerHTML=[['Aktueller Kurs',money(S.price)],['Innerer Wert (DCF)',money(A.v)],['Sicherheitsmarge',f(A.mos,1,' %'),cls(A.mos,15,0)],['Gesamt-Score',f(A.score,0,' / 100'),cls(A.score,65,45)],['Einstufung',A.rating,cls(A.score,65,45)]].map(([l,v,c])=>`<div class="card"><small>${l}</small><b class="${c||''}">${v}</b></div>`).join('');
+if(show(0)){draw('radar','radar',['Bewertung','Wachstum','Profitab. & Div.','Bilanz','Momentum'],[ds('Score',A.pillars.map(x=>x??0),'#10b981',{backgroundColor:'#10b98133'})],{scales:{r:{min:0,max:100,grid:{color:'#374151'},ticks:{display:false}}}});
+draw('targets','bar',['Kurs','Bear','Base (DCF)','Bull','Analysten'],[ds(unit(),[S.price,A.bear,A.v,A.bull,S.target].map(conv),'#3b82f6',{backgroundColor:['#3b82f6','#ef4444','#10b981','#f59e0b','#8b5cf6']})]);
+const pro=[],con=[],t=(x,good,bad,a,b)=>{if(x==null)return;if(good(x))pro.push(a);else if(bad(x))con.push(b)};
+t(A.mos,x=>x>10,x=>x<-10,'Kurs liegt unter dem DCF-Wert','Kurs liegt deutlich über dem DCF-Wert');t(S.pe,x=>x>0&&x<20,x=>x>30||x<0,'Moderates KGV','Hohes oder negatives KGV');t(S.roe,x=>x>15,x=>x<8,'Starke Eigenkapitalrendite','Schwache Eigenkapitalrendite');t(S.de,x=>x<.8,x=>x>1.5,'Solide Verschuldung','Hohe Verschuldung');t(S.rg,x=>x>8,x=>x<3,'Gutes Umsatzwachstum','Geringes Umsatzwachstum');t(S.sim?null:A.s200,x=>S.price>x,x=>S.price<x,'Kurs über SMA 200','Kurs unter SMA 200');t(S.sim?null:A.r,x=>x<30,x=>x>70,'RSI überverkauft','RSI überkauft');t(A.P.score,x=>x>=7,x=>x<=3,'Hoher Piotroski-Score','Niedriger Piotroski-Score');
+const li=a=>a.length?'<ul>'+a.map(x=>`<li>${x}</li>`).join('')+'</ul>':'<p>Keine eindeutigen Punkte.</p>';
+$('thesis').innerHTML=`<h2>Investment-Thesis: ${A.rating}</h2><div class="grid"><div><b class="good">Pro</b>${li(pro)}</div><div><b class="bad">Contra</b>${li(con)}</div></div><small>Keine Anlageberatung. Vereinfachte Modellrechnung auf Basis möglicherweise unvollständiger Daten.${A.pillars.includes(null)?' Säulen ohne Daten stehen im Radar auf 0 und zählen nicht zum Score.':''}</small>`}
+if(show(1)){const d=implied();$('rev').innerHTML=d==null?'':`Im Kurs eingepreist: <b>${f(+$('g1').value+d,1,' %')}</b> Wachstum p. a. in den Jahren 1–5 und <b>${f(+$('g2').value+d,1,' %')}</b> in den Jahren 6–10 (bei gleichem WACC und Terminal Growth).`;const st=[-.5,0,.5];$('sens').innerHTML='<table><tr><th>WACC / Terminal</th>'+st.map(t=>`<th>${f(+$('tg').value+t,1,' %')}</th>`).join('')+'</tr>'+[-1,0,1].map(w=>`<tr><th>${f(+$('wacc').value+w,1,' %')}</th>`+st.map(t=>{const x=dcf(0,w,t).val;return `<td class="${x&&S.price?(x>S.price?'good':'bad'):''}">${money(x)}</td>`}).join('')+'</tr>').join('')+'</table>';$('dcfout').innerHTML=A.v?`Wert: <b>${money(A.v)}</b>. Der Terminalwert macht ${f(A.base.share,0,' %')} aus. Schon 1 Punkt WACC ändert das Ergebnis stark: ${money(dcf(0,1).val)} bis ${money(dcf(0,-1).val)}.`:'DCF braucht einen positiven FCF und WACC über dem Terminal Growth.';
+draw('cf','bar',A.base.flows.map((_,i)=>'J'+(i+1)),[ds('FCF/Aktie ('+unit()+')',A.base.flows.map(conv),'#10b981')]);
+const g=Math.min(S.dg??0,15)/100,gg=Math.min(g,.06),ke=+$('wacc').value/100,fair=S.dps>0&&ke>gg?S.dps*(1+gg)/(ke-gg):null,safe=S.pay==null?['','unbekannt']:S.pay<60?['good','sicher']:S.pay<85?['mid','beobachten']:['bad','gefährdet'];
+$('divout').innerHTML=`<p>Rendite ${f(S.dy,2,' %')}, Wachstum 5J ${f(S.dg,1,' %')}, Payout ${f(S.pay,0,' %')}</p><p>Gordon-Growth-Wert: <b>${money(fair)}</b><br><small>Ewiges Wachstum auf 6 % begrenzt, Diskontsatz = WACC.</small></p><p class="${safe[0]}">● Dividende: ${safe[1]}</p>`;
+draw('yoc','line',[...Array(10)].map((_,i)=>'J'+(i+1)),[ds('Yield on Cost %',[...Array(10)].map((_,i)=>S.dps&&S.price?S.dps/S.price*100*(1+g)**(i+1):null),'#f59e0b')])}
+if(show(2)){const n=Math.min(252,S.hist.length),cut=a=>a.slice(-n).map(conv);
+draw('px','line',S.dates.slice(-n),[ds('Kurs',cut(S.hist),'#e5e7eb'),ds('SMA 50',cut(sma(S.hist,50)),'#3b82f6'),ds('SMA 200',cut(sma(S.hist,200)),'#f59e0b')],{scales:{x:{ticks:{maxTicksLimit:6}}}});
+let cross='Nicht berechenbar (unter 200 Kurstage)';if(A.s200){const a=sma(S.hist,50),b=sma(S.hist,200);cross=A.s50>A.s200?'Trend: SMA 50 über SMA 200':'Trend: SMA 50 unter SMA 200';for(let i=S.hist.length-1;i>200;i--)if((a[i]>b[i])!==(a[i-1]>b[i-1])){cross=`${a[i]>b[i]?'Golden':'Death'} Cross am ${esc(S.dates[i])}`;break}}
+const meter=(x)=>x==null?'':`<div class="bar"><i style="left:${clamp(x)}%"></i></div>`;
+$('tech').innerHTML=`<p>${S.sim?'<span class="mid">Simulierte Kurshistorie, keine echten Signale.</span> ':''}${cross}</p><p>RSI (14): ${f(A.r,1)} ${A.r>70?'(überkauft)':A.r!=null&&A.r<30?'(überverkauft)':'(neutral)'}; Skala 0–100, Grenzen 30 und 70</p>${meter(A.r)}<p>52 Wochen: ${money(S.lo)} bis ${money(S.hi)}</p>${meter(S.hi>S.lo&&S.price?(S.price-S.lo)/(S.hi-S.lo)*100:null)}`;
+$('stress').innerHTML=`<p class="${cls(A.P.score,7,4)}">● Piotroski F-Score: ${A.P.score??'–'} / 9</p><small>${A.P.res.map(([n,x])=>(x==null?'? ':x?'✓ ':'✗ ')+n).join('<br>')}</small><p class="${cls(A.Z,3,1.8)}">● Altman Z-Score: ${f(A.Z)} ${A.Z==null?'':A.Z>=3?'(sicher)':A.Z>=1.8?'(Grauzone)':'(Risiko)'}</p><p>Burggraben: ${S.moat.filter(Boolean).length} / 5</p>`}
+if(show(3))$('extra').innerHTML=extras();
+if(show(3))$('news').innerHTML=S.news.length?S.news.map(x=>`<p>${/^https:\/\//.test(x.url)?`<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.headline)}</a>`:esc(x.headline)}<br><small>${esc(x.source)}</small></p>`).join(''):'Keine Nachrichten geladen.';
+if(show(4)){const e=toEur(),price=S.price&&e?S.price*e:null,q=price?Math.floor(Math.max(0,+$('depot').value*$('pos').value/100)/price):null;
+$('posout').innerHTML=q==null?'Kurs oder Wechselkurs fehlt.':`Stückzahl: <b>${q}</b><br>Investment: ${f(q*price)} EUR<br>Jahresdividende: ${f(q*(S.dps||0)*e)} EUR<br>Maximales Risiko: <span class="bad">${f(q*price*$('stop').value/100)} EUR</span>`;
+const Y=Math.max(1,Math.min(60,Math.round(+$('years').value)||1)),m=(1+((+$('ret').value)+(+$('drip').value))/100)**(1/12)-1,inv=[],gain=[];let bal=0,paid=0;
+for(let y=1;y<=Y;y++){for(let k=0;k<12;k++){bal=bal*(1+m)+(+$('rate').value);paid+=+$('rate').value}inv.push(paid);gain.push(bal-paid)}
+$('spout').textContent=`Endwert: ${f(bal,0)} EUR, davon eingezahlt ${f(paid,0)} EUR (vor Steuern und Kosten)`;
+draw('sp','line',inv.map((_,i)=>'J'+(i+1)),[ds('Einzahlungen',inv,'#3b82f6',{fill:true}),ds('Zinseszins/Dividenden',gain,'#10b981',{fill:true})],{scales:{y:{stacked:true}}});watch()}}
+
+function fill(){document.querySelectorAll('[data-m]').forEach(i=>i.value=S[i.dataset.m]??'');document.querySelectorAll('[data-b]').forEach(i=>i.value=S.bal[i.dataset.b]??'');document.querySelectorAll('[data-c]').forEach(i=>i.checked=!!S.moat[i.dataset.c]);
+$('fcf0').value=S.fcf??0;$('g1').value=S.rg==null?8:Math.max(-10,Math.min(20,S.rg));$('g2').value=+$('g1').value*.6;$('aiout').innerHTML='';$('report').value='';render()}
+function simulate(){if(!S.price)return;const n=260,lo=S.lo??S.price*.8,hi=S.hi??S.price*1.2,start=lo+(hi-lo)*.3;let seed=[...S.sym].reduce((a,c)=>a+c.charCodeAt(0),7),noise=0;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+S.hist=[...Array(n)].map((_,i)=>{noise=noise*.9+(rnd()-.5)*(hi-lo)*.07;return Math.max(lo,Math.min(hi,start+(S.price-start)*i/(n-1)+(i<n-1?noise:0)))});S.hist[n-1]=S.price;
+const d=new Date(),dates=[];while(dates.length<n){if(d.getDay()%6)dates.unshift(d.toISOString().slice(0,10));d.setDate(d.getDate()-1)}S.dates=dates;S.sim=true}
+async function json(url,opt){let t;try{const r=await Promise.race([fetch(url,opt),new Promise((_,no)=>t=setTimeout(()=>no(Error('Zeitüberschreitung')),30000))]);if(!r.ok)throw Error(r.status===429?'Limit erreicht':'HTTP '+r.status);return await r.json()}finally{clearTimeout(t)}}
+async function avJson(url,id,field){const day=new Date().toISOString().slice(0,10),c=store.get(id,null);if(c?.day===day)return c.data;await new Promise(z=>setTimeout(z,1300));const data=await json(url);if(data[field])store.set(id,{day,data});return data}
+async function fx(cur){fxRate=null;if(cur==='EUR')return true;for(const u of['https://api.frankfurter.app/latest','https://api.frankfurter.dev/v1/latest']){try{const d=await json(`${u}?from=${cur}&to=EUR`);if(d.rates?.EUR){fxRate=d.rates.EUR;return true}}catch(e){console.warn(e)}}return false}
+
+function implied(){if(!(S.price>0)||!dcf().val)return null;let a=-60,b=60;if(dcf(a).val>S.price||dcf(b).val<S.price)return null;for(let i=0;i<40;i++){const m=(a+b)/2;dcf(m).val<S.price?a=m:b=m}return a}
+function balances(rep,out){const years=(rep?.data||[]).filter(x=>x.report).sort((a,b)=>b.year-a.year).slice(0,2);
+years.forEach((y,i)=>{const map={};['bs','ic','cf'].forEach(k=>(y.report[k]||[]).forEach(e=>{const c=String(e.concept).replace(/^.*?[_:]/,'');if(num(e.value)!=null)map[c]??=+e.value}));
+const g=(...k)=>{for(const c of k)if(map[c]!=null)return map[c];return null},sub=(a,b)=>a!=null&&b!=null?a-b:null,sfx=i?'0':'';
+const rev=g('Revenues','RevenueFromContractWithCustomerExcludingAssessedTax','SalesRevenueNet'),ta=g('Assets');
+const v={ni:g('NetIncomeLoss','ProfitLoss'),ta,ltd:g('LongTermDebtNoncurrent','LongTermDebt'),ca:g('AssetsCurrent'),cl:g('LiabilitiesCurrent'),sh:g('WeightedAverageNumberOfSharesOutstandingBasic','WeightedAverageNumberOfDilutedSharesOutstanding'),gp:g('GrossProfit')??sub(rev,g('CostOfRevenue','CostOfGoodsAndServicesSold')),rev};
+if(!i)Object.assign(v,{cfo:g('NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'),re:g('RetainedEarningsAccumulatedDeficit'),ebit:g('OperatingIncomeLoss'),tl:g('Liabilities')??sub(ta,g('StockholdersEquity'))});
+for(const[k,x]of Object.entries(v))if(x!=null)out.bal[k+sfx]=+(x/1e9).toFixed(3)});out.fy=years[0]?.year??null}
+function extras(){const x=S.extra;if(!x)return '<small>Nur mit Live-Daten.</small>';
+const table=(h,rows)=>rows.length?`<div class="sc"><table><tr>${h.map(c=>`<th>${c}</th>`).join('')}</tr>${rows.map(z=>`<tr>${z.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>`:'<small>Keine Daten.</small>';
+return `<p>DCF-Wert laut FMP (zum Vergleich): <b>${money(S.fmpDcf??null)}</b></p><p>Branche: ${esc(x.industry||'–')} · Marktkap.: ${f(x.mcap)} Mrd. ${esc(S.cur)} · Bilanzjahr: ${esc(S.fy||'–')}</p><p>Vergleichsfirmen: ${esc(x.peers.join(', ')||'–')}</p><h2>Gewinn je Aktie vs. Schätzung</h2>${table(['Quartal','Ist','Schätzung','Abweichung %'],x.earn.map(e=>[e.period,f(e.actual),f(e.estimate),f(e.surprisePercent,1)]))}<h2>Letzte Insider-Transaktionen</h2>${table(['Datum','Name','Stück (+/−)','Code'],x.insider.map(e=>[e.transactionDate,e.name,f(e.change,0),e.transactionCode]))}<small>Code P = Kauf, S = Verkauf am Markt; andere Codes sind z. B. Zuteilungen.</small>`}
+async function loadLive(){const sym=$('ticker').value.trim().toUpperCase(),key=store.get('k_fh',''),av=store.get('k_av','');
+if(!sym)return msg('Bitte einen Ticker eingeben.');const my=++token;msg('Lade '+sym+' …');
+const d=empty(sym),errors=[],api=async(name,path)=>{if(!key)return null;try{return await json(`https://finnhub.io/api/v1/${path}&token=${encodeURIComponent(key)}`)}catch(e){errors.push(name+': '+e.message);return null}};
+if(!key)errors.push('Finnhub-Key fehlt, Werte bitte im DCF-Tab eintragen');
+const day=x=>new Date(Date.now()-x*864e5).toISOString().slice(0,10),s=encodeURIComponent(sym);
+const[q,m,news,rec,prof]=await Promise.all([api('Kurs',`quote?symbol=${s}`),api('Kennzahlen',`stock/metric?symbol=${s}&metric=all`),api('News',`company-news?symbol=${s}&from=${day(7)}&to=${day(0)}`),api('Ratings',`stock/recommendation?symbol=${s}`),api('Profil',`stock/profile2?symbol=${s}`)]);
+const x=m?.metric||{},g=(...k)=>{for(const i of k)if(num(x[i])!=null)return +x[i];return null};
+d.price=num(q?.c)||null;d.name=prof?.name||sym;d.cur=prof?.currency||'USD';
+Object.assign(d,{pe:g('peTTM','peAnnual'),ps:g('psTTM','psAnnual'),roe:g('roeTTM','roeRfy'),de:g('totalDebt/totalEquityQuarterly','totalDebt/totalEquityAnnual'),hi:g('52WeekHigh'),lo:g('52WeekLow'),dy:g('dividendYieldIndicatedAnnual','currentDividendYieldTTM'),dps:g('dividendPerShareAnnual','dividendPerShareTTM'),dg:g('dividendGrowthRate5Y'),pay:g('payoutRatioTTM','payoutRatioAnnual'),rg:g('revenueGrowth5Y','revenueGrowthTTMYoy')});
+const pf=g('pfcfShareTTM','pfcfShareAnnual');d.fcf=d.price&&pf>0?+(d.price/pf).toFixed(2):null;
+d.news=Array.isArray(news)?news.slice(0,8):[];d.rec=Array.isArray(rec)&&rec[0]?rec[0]:null;
+const[rep,earn,ins,peers]=await Promise.all([api('Bilanzen',`stock/financials-reported?symbol=${s}&freq=annual`),api('Ergebnisse',`stock/earnings?symbol=${s}`),api('Insider',`stock/insider-transactions?symbol=${s}`),api('Vergleichsfirmen',`stock/peers?symbol=${s}`)]);
+balances(rep,d);const mc=num(prof?.marketCapitalization);if(mc&&d.cur==='USD')d.bal.mcap=+(mc/1000).toFixed(2);
+d.extra=key?{industry:prof?.finnhubIndustry,mcap:mc?mc/1000:null,peers:Array.isArray(peers)?peers.filter(t=>t!==sym).slice(0,8):[],earn:Array.isArray(earn)?earn.slice(0,4):[],insider:(ins?.data||[]).slice(0,8)}:null;
+const td=store.get('k_td',''),fmp=store.get('k_fmp','');
+if(td){try{const r=await avJson(`https://api.twelvedata.com/time_series?symbol=${s}&interval=1day&outputsize=460&apikey=${encodeURIComponent(td)}`,`av_td_${sym}`,'values');if(!r.values?.length)throw Error(r.message||'keine Daten');const v=r.values.slice().reverse();d.dates=v.map(z=>z.datetime);d.hist=v.map(z=>+z.close)}catch(e){errors.push('Twelve Data: '+e.message)}}
+if(av&&!d.hist.length){for(const size of['full','compact']){try{const r=await avJson(`https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${s}&outputsize=${size}&apikey=${encodeURIComponent(av)}`,`av_d_${size}_${sym}`,'Time Series (Daily)'),t=r['Time Series (Daily)'];if(!t)continue;d.dates=Object.keys(t).sort().slice(-460);d.hist=d.dates.map(k=>+t[k]['4. close']);break}catch(e){errors.push('Alpha Vantage: '+e.message);break}}
+if(!d.hist.length)errors.push('Alpha Vantage ohne Daten (Limit oder Symbol)')}
+if(d.hist.length)d.price??=d.hist.at(-1);
+if(fmp){const get=async(name,path)=>{try{const r=await avJson(`https://financialmodelingprep.com/stable/${path}?symbol=${s}&apikey=${encodeURIComponent(fmp)}`,`av_fmp_${path}_${sym}`,'0');if(!r?.[0])throw Error('keine Daten');return r[0]}catch(e){errors.push('FMP '+name+': '+e.message);return null}};
+const pt=await get('Kursziel','price-target-consensus'),rt=await get('Kennzahlen','ratios-ttm'),dc=await get('DCF','discounted-cash-flow');
+d.target=num(pt?.targetConsensus);if(num(rt?.freeCashFlowPerShareTTM)!=null)d.fcf=+(+rt.freeCashFlowPerShareTTM).toFixed(2);d.fmpDcf=num(dc?.dcf)}
+if(av&&d.target==null){try{const o=await avJson(`https://www.alphavantage.co/query?function=OVERVIEW&symbol=${s}&apikey=${encodeURIComponent(av)}`,`av_o_${sym}`,'Symbol');d.target=num(o.AnalystTargetPrice);if(!o.Symbol)errors.push('Analystenziel nicht verfügbar')}catch(e){errors.push('Alpha Vantage Übersicht: '+e.message)}}
+if(my!==token)return;if(key&&!d.price&&!m?.metric&&!d.hist.length)return msg('Keine Daten für '+sym+', bisherige Werte bleiben. In der App-Vorschau sind Abrufe eventuell blockiert, dann die Datei im Browser öffnen. '+errors.join(' · '));S=d;if(!S.hist.length)simulate();
+const ok=await fx(S.cur);if(my!==token)return;if(!ok)errors.push('Wechselkurs: statischer Ersatzwert');fill();
+msg(errors.length?errors.join(' · '):'Daten geladen. Automatisch gefüllte Bilanzwerte bitte stichprobenartig prüfen.')}
+
+function loadDemo(){token++;S=empty('MSFT');fxRate=null;Object.assign(S,{name:'Microsoft (Demo, gerundete Beispielwerte)',price:480,pe:34,ps:12.5,roe:32,de:.2,hi:555,lo:345,dy:.75,dps:3.64,dg:10,pay:25,rg:14,fcf:10.5,target:600,rec:{strongBuy:22,buy:33,hold:5,sell:0,strongSell:0},moat:[1,1,1,0,1],
+bal:{ni:102,ni0:88,cfo:136,ta:619,ta0:512,ltd:40,ltd0:43,ca:191,ca0:160,cl:141,cl0:125,sh:7.43,sh0:7.43,gp:194,gp0:171,rev:282,rev0:245,re:237,ebit:129,tl:276,mcap:3570},
+news:['Azure-Wachstum übertrifft in Demo-Szenario die Erwartungen','Microsoft weitet KI-Investitionen in Rechenzentren aus','Copilot gewinnt weitere Unternehmenskunden','Regulierer prüfen Cloud-Lizenzpraktiken','Quartalsdividende bleibt im Fokus der Anleger'].map(h=>({headline:h,source:'Fiktive Demo-Meldung',url:''}))});
+simulate();$('ticker').value='MSFT';fill();fx('USD').then(()=>render());msg('Demo-Daten geladen: Beispielwerte, keine aktuellen Kurse.')}
+
+function prompt_(){const A=analyse(),k=METRICS.map(([k,l])=>`${l}: ${S[k]??'fehlt'}`).join('\n');return `Du bist Aktienanalyst. Analysiere ${S.name} (${S.sym}), Währung ${S.cur}, auf Deutsch.${S.name.includes('Demo')?' Achtung: fiktive Demo-Daten.':''}\n${k}\nDCF-Wert: ${f(A.v)}; Sicherheitsmarge: ${f(A.mos,1)} %; Score: ${f(A.score,0)}\nBilanz (Mrd.): ${JSON.stringify(S.bal)}\nWeitere Daten: ${JSON.stringify(S.extra??null)}\nNews:\n${S.news.map(n=>'- '+n.headline).join('\n')||'keine'}\nBerichtstext:\n${$('report').value.slice(0,12000)||'keiner'}\nLiefere Sentiment-Score (-100 bis +100), Executive Summary, Katalysatoren und Risiken. Erfinde keine Fakten.`}
+async function runAI(){const key=store.get('k_ai',''),o=$('aiout'),my=token;if(!key)return o.textContent='Kein KI-Key gespeichert. Nutze den Kopier-Button.';
+const gem=store.get('k_prov','gemini')==='gemini',model=store.get('k_model','')||(gem?'gemini-3.5-flash-lite':'gpt-4o-mini'),p=prompt_()+'\nAntworte nur als JSON: {"score":0,"summary":"","catalysts":[""],"risks":[""]}';o.textContent='Analysiere …';$('ai').disabled=true;
+try{const d=gem?await json(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text:p}]}],generationConfig:{responseMimeType:'application/json'}})}):await json('https://api.openai.com/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},body:JSON.stringify({model,response_format:{type:'json_object'},messages:[{role:'user',content:p}]})});
+const t=gem?d.candidates[0].content.parts.map(x=>x.text||'').join(''):d.choices[0].message.content,r=JSON.parse(t.replace(/```json|```/g,'')),li=a=>'<ul>'+[].concat(a||[]).map(x=>`<li>${esc(x)}</li>`).join('')+'</ul>';
+if(my===token)o.innerHTML=`<h2 class="${cls(num(r.score),25,-25)}">Sentiment: ${esc(r.score)}</h2><p>${esc(r.summary)}</p><b>Katalysatoren</b>${li(r.catalysts)}<b>Risiken</b>${li(r.risks)}`}
+catch(e){o.textContent='KI-Analyse fehlgeschlagen ('+e.message+'). Der Kopier-Button funktioniert weiterhin.'}finally{$('ai').disabled=false}}
+
+const list=()=>{const l=store.get('watch',[]);return Array.isArray(l)?l:[]};
+function watch(){const k=$('sort').value,l=list().sort((a,b)=>k==='sym'?String(a.sym).localeCompare(b.sym):(b[k]??-1e9)-(a[k]??-1e9));
+$('watch').innerHTML=l.length?'<table><tr><th>Vergleich</th><th>Aktie</th><th>Score</th><th>Marge</th><th></th></tr>'+l.map(x=>`<tr><td><input type="checkbox" data-s="${esc(x.sym)}" ${sel.has(x.sym)?'checked':''}></td><td>${esc(x.sym)}</td><td>${f(num(x.score),0)}</td><td>${f(num(x.mos),1,' %')}</td><td><button data-load="${esc(x.sym)}">Laden</button> <button data-del="${esc(x.sym)}">Entfernen</button></td></tr>`).join('')+'</table>':'<p>Noch leer. Speichere die aktuelle Aktie.</p>';
+const c=l.filter(x=>sel.has(x.sym));$('cmp').innerHTML=c.length>1?'<h2>Vergleich</h2><table>'+[['sym','Ticker'],['cur','Währung'],['price','Kurs'],['value','DCF-Wert'],['mos','Marge %'],['score','Score'],['pe','KGV'],['roe','ROE %'],['dy','Rendite %'],['de','Debt/Equity']].map(([k,n])=>`<tr><th>${n}</th>${c.map(x=>`<td>${typeof x[k]==='number'?f(x[k]):esc(x[k]??'–')}</td>`).join('')}</tr>`).join('')+'</table>':''}
+$('watch').onclick=e=>{const{s,del,load}=e.target.dataset;if(load){$('ticker').value=load;$('live').click()}if(del){store.set('watch',list().filter(x=>x.sym!==del));sel.delete(del);watch()}if(s){if(e.target.checked){if(sel.size>=3){e.target.checked=false;return msg('Maximal 3 Aktien vergleichen.')}sel.add(s)}else sel.delete(s);watch()}};
+$('add').onclick=()=>{if(!S.sym)return msg('Erst eine Aktie laden.');const A=analyse(),{sym,cur,price,pe,roe,dy,de}=S;store.set('watch',[...list().filter(x=>x.sym!==sym),{sym,cur,price,pe,roe,dy,de,value:A.v,mos:A.mos,score:A.score}]);watch()};
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(list(),null,2)],{type:'application/json'}));a.download='watchlist.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d))throw 0;const m=new Map(list().map(x=>[x.sym,x]));d.filter(x=>x&&typeof x.sym==='string').forEach(x=>m.set(x.sym,x));store.set('watch',[...m.values()]);watch();msg('Watchlist importiert.')}catch(err){msg('Import fehlgeschlagen: keine gültige Watchlist-Datei.')}e.target.value=''};
+$('sort').onchange=watch;
+document.addEventListener('input',e=>{const t=e.target,{m,b,c}=t.dataset;if(m){S[m]=num(t.value);if(m==='fcf')$('fcf0').value=S.fcf??0;if(m==='price'&&(S.sim||!S.hist.length))simulate();render()}else if(b){S.bal[b]=num(t.value);render()}else if(c!=null){S.moat[c]=t.checked;render()}else if(SL.some(x=>x[0]===t.id)||['depot','pos','stop','rate','years','ret','drip'].includes(t.id))render()});
+$('ccy').onchange=()=>{render();if($('ccy').value==='e'&&toEur()==null)msg('Kein Wechselkurs für '+S.cur+', Anzeige bleibt in Originalwährung.')};
+$('live').onclick=async()=>{const b=$('live');if(b.disabled)return;b.disabled=true;b.textContent='Lädt …';try{await loadLive()}catch(e){msg('Laden fehlgeschlagen: '+e.message)}finally{b.disabled=false;b.textContent='Live-Daten laden'}};$('ticker').onkeydown=e=>{if(e.key==='Enter')$('live').click()};
+$('demo').onclick=loadDemo;$('ai').onclick=runAI;
+$('copy').onclick=async()=>{const p=prompt_();try{await navigator.clipboard.writeText(p);msg('Prompt kopiert.')}catch(e){$('aiout').innerHTML=`<p>Bitte manuell kopieren:</p><textarea rows="10" style="width:100%">${esc(p)}</textarea>`}};
+$('print').onclick=()=>{tabs.forEach(t=>t.classList.add('act'));render(true);setTimeout(()=>{window.print();tabs.forEach((t,i)=>t.classList.toggle('act',i===tab));render()},300)};
+['fh','av','td','fmp','prov','ai','model'].forEach(k=>{const v=store.get('k_'+k,'');if(v)$('k_'+k).value=v});
+$('savekeys').onclick=()=>{['fh','av','td','fmp','prov','ai','model'].forEach(k=>store.set('k_'+k,$('k_'+k).value.trim()));msg('Keys gespeichert (unverschlüsselt in diesem Browser).')};
+loadDemo();
+</script></body></html>
